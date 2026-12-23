@@ -1,8 +1,129 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAdmin } from "./AdminContext";
 import { format } from "date-fns";
 
+const workYear = new Intl.DateTimeFormat("en-US", {
+  year: "numeric", timeZone: "America/New_York",
+});
+
+// The backend stores UTC timestamps and may omit the UTC suffix.
+function shiftTime(value) {
+  if (!value) return NaN;
+  return Date.parse(/(?:Z|[+-]\d\d:\d\d)$/i.test(value) ? value : value + "Z");
+}
+
+function annualHours(shifts) {
+  const years = new Map();
+  let skipped = 0;
+  for (const shift of shifts) {
+    if (!shift.check_out_at) continue;
+    const start = shiftTime(shift.check_in_at);
+    const end = shiftTime(shift.check_out_at);
+    const seconds = shift.duration_seconds == null
+      ? Math.floor((end - start) / 1000) : Number(shift.duration_seconds);
+    const role = shift.owner_type;
+    const id = shift[role + "_id"];
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start ||
+        !Number.isSafeInteger(seconds) || seconds < 0 || id == null ||
+        !["admin", "staff"].includes(role)) {
+      skipped++;
+      continue;
+    }
+    const year = workYear.format(start);
+    if (!years.has(year)) years.set(year, { year, seconds: 0, count: 0, people: new Map() });
+    const group = years.get(year);
+    const key = role + "-" + id;
+    if (!group.people.has(key)) {
+      const owner = shift[role];
+      const name = [owner?.profile?.first_name, owner?.profile?.last_name]
+        .filter(Boolean).join(" ") || owner?.username || "User " + id;
+      group.people.set(key, { key, role, id, name, seconds: 0, count: 0 });
+    }
+    for (const item of [group, group.people.get(key)]) {
+      item.seconds += seconds;
+      item.count++;
+    }
+  }
+  return { rows: [...years.values()].sort((a,b) => b.year - a.year), skipped };
+}
+
+function hoursLabel(seconds) {
+  const minutes = Math.round(seconds / 60);
+  return Math.floor(minutes / 60).toLocaleString("en-US") + "h " +
+    String(minutes % 60).padStart(2, "0") + "m";
+}
+
+function AnnualTotals({ shifts, team }) {
+  const { rows, skipped } = useMemo(() => annualHours(shifts), [shifts]);
+  const [query, setQuery] = useState("");
+  const search = query.trim().toLowerCase();
+  return (
+    <section aria-label="Annual hours" className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-slate-900 to-blue-900 p-5 text-white">
+        <div>
+          <h3 className="text-lg font-bold">Annual totals</h3>
+          <p className="text-xs text-blue-100">Completed shifts by check-in year · Eastern time</p>
+        </div>
+        {team && rows.length > 0 && (
+          <input type="search" value={query} onChange={e => setQuery(e.target.value)}
+            placeholder="Find a team member" aria-label="Find a team member"
+            className="w-full rounded-lg bg-white px-3 py-2 text-base text-slate-900 sm:w-60" />
+        )}
+      </div>
+      {skipped > 0 && <p className="bg-amber-50 p-3 text-sm text-amber-900">Excluded {skipped} incomplete or invalid records.</p>}
+      {!rows.length && <p className="p-5 text-sm text-slate-600">No completed shifts to total yet.</p>}
+      {rows.map((row, index) => {
+        const people = [...row.people.values()].filter(p =>
+          (p.name + " " + p.role + " #" + p.id).toLowerCase().includes(search)
+        ).sort((a,b) => b.seconds - a.seconds || a.name.localeCompare(b.name));
+        const heading = (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-4">
+            <div>
+              <strong className="text-lg text-slate-900">{row.year}</strong>
+              <div className="text-xs text-slate-600">
+                {team && (row.people.size + (row.people.size === 1 ? " person · " : " people · "))}
+                {row.count} {row.count === 1 ? "shift" : "shifts"}
+              </div>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="text-right">
+                <div className="text-xs font-medium text-slate-600">{team ? "Team hours" : "My hours"}</div>
+                <strong className="text-xl tabular-nums text-blue-800">{hoursLabel(row.seconds)}</strong>
+              </div>
+              {team && <span aria-hidden="true" className="text-blue-700 transition-transform group-open:rotate-180">⌄</span>}
+            </div>
+          </div>
+        );
+        if (!team) return <div className="border-t border-slate-100" key={row.year}>{heading}</div>;
+        return (
+          <details key={row.year} open={index === 0 || !!search} className="group border-t border-slate-200">
+            <summary className="cursor-pointer list-none bg-slate-50 hover:bg-blue-50">{heading}</summary>
+            <ul className="divide-y divide-slate-100 px-4">
+              {people.map(p => (
+                <li key={p.key} className="flex items-center justify-between gap-3 py-3">
+                  <div className="min-w-0">
+                    <div className="break-words text-sm font-semibold text-slate-900">{p.name}</div>
+                    <div className="text-xs text-slate-600">
+                      <span className="capitalize">{p.role}</span> #{p.id} · {p.count} {p.count === 1 ? "shift" : "shifts"}
+                    </div>
+                  </div>
+                  <strong className="shrink-0 text-sm tabular-nums text-slate-800">{hoursLabel(p.seconds)}</strong>
+                </li>
+              ))}
+              {!people.length && <li className="py-3 text-sm text-slate-500">No matching team members this year.</li>}
+            </ul>
+          </details>
+        );
+      })}
+    </section>
+  );
+}
+
 export default function AdminShifts({ mode = "me" }) {
+  return <ShiftHistory key={mode} mode={mode} />;
+}
+
+function ShiftHistory({ mode }) {
   const { authAxios } = useAdmin();
   const [shifts, setShifts] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -61,7 +182,7 @@ export default function AdminShifts({ mode = "me" }) {
 
   const formatDateTime = (iso) => {
     if (!iso) return "—";
-    return format(new Date(iso), "MMM d, yyyy • h:mm a");
+    return new Date(shiftTime(iso)).toLocaleString("en-US", { timeZone: "America/New_York", dateStyle: "medium", timeStyle: "short" });
   };
 
   const formatDuration = (seconds) => {
@@ -110,6 +231,8 @@ export default function AdminShifts({ mode = "me" }) {
           </p>
         </div>
       </div>
+
+      <AnnualTotals shifts={shifts} team={mode === "all"} />
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {shifts.map((s) => (
