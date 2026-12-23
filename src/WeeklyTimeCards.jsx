@@ -4,14 +4,14 @@ import { useAuthorizedAxios } from "./useAuthorizedAxios";
 import { useStaff } from "./StaffContext";
 import CleaningTheme from "./CleaningTheme";
 
-export default function WeeklyTimeCards({ staffList = [], weekStart }) {
+export default function WeeklyTimeCards({ staffList = [], weekStart, onChanged }) {
   const { axios, role } = useAuthorizedAxios();
   const { staff } = useStaff();
   // Reset cached entries when the week or signed-in identity changes.
-  return <TimeCards key={`${weekStart}-${role}-${staff?.id}`} staffList={staffList} weekStart={weekStart} axios={axios} role={role} staff={staff} />;
+  return <TimeCards onChanged={onChanged} key={`${weekStart}-${role}-${staff?.id}`} staffList={staffList} weekStart={weekStart} axios={axios} role={role} staff={staff} />;
 }
 
-function TimeCards({ staffList, weekStart, axios, role, staff }) {
+function TimeCards({ staffList, weekStart, axios, role, staff, onChanged }) {
   const [expanded, setExpanded] = useState(null);
   const [entries, setEntries] = useState({});
   const [loading, setLoading] = useState({});
@@ -62,8 +62,8 @@ function TimeCards({ staffList, weekStart, axios, role, staff }) {
           <div className="wt-entry-heading"><h4>Time entries</h4><button type="button" disabled={loading[id]} onClick={() => loadEntries(id)}>{loading[id] ? "Refreshing…" : "↻ Refresh"}</button></div>
           {errors[id] && <p className="wt-error" role="alert">{errors[id]}</p>}
           {loading[id] ? <p className="wt-empty" role="status">Loading entries…</p> : entries[id]?.length ? <div className="wt-entries">{entries[id].map(entry => <EditTimeCard key={entry.id} entry={entry}
-            onUpdate={updated => setEntries(previous => ({ ...previous, [id]: (previous[id] || []).map(item => item.id === updated.id ? updated : item) }))}
-            onDelete={deletedId => setEntries(previous => ({ ...previous, [id]: (previous[id] || []).filter(item => item.id !== deletedId) }))}
+            onUpdate={updated => { setEntries(previous => ({ ...previous, [id]: (previous[id] || []).map(item => item.id === updated.id ? updated : item) })); onChanged?.(); }}
+            onDelete={deletedId => { setEntries(previous => ({ ...previous, [id]: (previous[id] || []).filter(item => item.id !== deletedId) })); onChanged?.(); }}
           />)}</div> : !errors[id] && <p className="wt-empty">No entries found for this week.</p>}
         </div>}
       </article>;
