@@ -86,6 +86,29 @@ export default function AdminWeekly() {
 }
 
 function AnnualStaffHours({ axios, searchTerm, refreshKey }) {
+  const [saving, setSaving] = useState("");
+  const [pdfError, setPdfError] = useState("");
+  async function downloadHours(year, staffId) {
+    const key = String(staffId ?? "team");
+    setSaving(key);
+    setPdfError("");
+    try {
+      const { data } = await axios.get("/admin/reports/annual", {
+        params: { format: "pdf", year, staff_id: staffId }, responseType: "blob"
+      });
+      if (!(data instanceof Blob) || await data.slice(0, 5).text() !== "%PDF-") throw new Error();
+      const link = document.createElement("a");
+      const url = URL.createObjectURL(data);
+      link.href = url;
+      link.download = "hours-" + year + "-" + key + ".pdf";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch {
+      setPdfError("Could not export hours. Refresh the report and try again.");
+    } finally { setSaving(""); }
+  }
   const [report, setReport] = useState(null);
   const [year, setYear] = useState("");
   const [failed, setFailed] = useState(false);
@@ -115,10 +138,13 @@ function AnnualStaffHours({ axios, searchTerm, refreshKey }) {
     {!selected ? <p className="aw-empty">No completed time entries yet.</p> : <>
       <div className="aw-yearline"><b>{hours(selected.total_seconds)} h</b><span>Entire team · {selected.staff_totals.length} staff</span></div>
       <small>Completed entries by clock-in year · Eastern time</small>
+      <button type="button" className="aw-clear" disabled={!!saving} onClick={() => downloadHours(selected.year)}>{saving === "team" ? "Preparing…" : "Export full team PDF"}</button>
+      {pdfError && <p role="alert" className="aw-error">{pdfError}</p>}
       <div className="aw-people" tabIndex={0} role="region" aria-label="Hours by employee">
         {rows.map(row => <div className="aw-yearline" key={row.staff_id}>
           <div>{row.full_name}<small>#{row.staff_id} · {row.count} {row.count === 1 ? "entry" : "entries"}</small></div>
           <strong>{hours(row.total_seconds)} h</strong>
+          <button type="button" className="aw-refresh" disabled={!!saving} aria-label={"Export PDF for " + row.full_name + " #" + row.staff_id} onClick={() => downloadHours(selected.year, row.staff_id)}>{saving === String(row.staff_id) ? "Preparing…" : "PDF ↓"}</button>
         </div>)}
         {!rows.length && <p className="aw-empty">No matching employees in {selected.year}.</p>}
       </div>
